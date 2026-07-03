@@ -3,7 +3,12 @@
 # Cả 2 service ở CÙNG network mặc định của compose → cloudflared gọi hf-render qua http://hf-render:8080.
 services:
   hf-render:
-    build: .
+    # QC-GATE v1: truyền git commit vào image → /health trả build.commit (truy image đang chạy).
+    # Rebuild kèm hash: GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-dev}
     image: hf-render:latest
     container_name: hf-render
     env_file: .env

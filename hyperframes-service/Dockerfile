@@ -37,6 +37,13 @@ RUN npx playwright install chromium
 # Copy the project (compositions, assets, vendor, server)
 COPY . .
 
+# ── QC-GATE v1: build identity — truy "container này chạy code nào" (vụ file cache cũ đội lốt bản mới).
+# GIT_COMMIT truyền từ docker-compose build.args; .builtat = thời điểm build image. /health trả
+# build.{commit, builtAt}. Đặt SAU "COPY . ." (đổi commit không phá cache layer npm/chromium ở trên).
+ARG GIT_COMMIT=dev
+ENV GIT_COMMIT=$GIT_COMMIT
+RUN date -u +%Y-%m-%dT%H:%M:%SZ > /app/.builtat
+
 # ── Smoke render at build time — FAIL THE BUILD nếu pipeline (Chromium / fonts / gsap /
 #    tiếng Việt) hỏng. Dùng engine CLI `hyperframes` (tự tải Chromium bundled trên amd64).
 #    ⚠ arm64 (vd Mac Apple Silicon chạy local): hyperframes 0.6.63 KHÔNG có "Chrome Headless
