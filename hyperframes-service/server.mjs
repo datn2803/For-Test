@@ -904,6 +904,13 @@ app.get("/health", (_req, res) => {
     mode: "async",
     // QC-GATE v1: nhận diện image đang chạy (field MỚI — không đổi field cũ).
     build: { commit: GIT_COMMIT, builtAt: BUILT_AT },
+    // OPS-REBUILD v1 (B): container đang chạy CẤU HÌNH gì — nhìn 1 phát, hết đoán mò (field MỚI).
+    config: {
+      qcGate: (process.env.QC_GATE || "warn").toLowerCase(),
+      splitScreen: process.env.SPLIT_SCREEN ?? null,
+      splitScreenEvery: process.env.SPLIT_SCREEN_EVERY ?? null,
+      renderVersion: process.env.RENDER_VERSION || "1",
+    },
   });
 });
 
@@ -1108,6 +1115,36 @@ app.get("/files/:name", (req, res) => {
   stream.pipe(res);
 });
 
+// ── OPS-REBUILD v1 (B) — env-validate khi boot: in bảng env HIỆU LỰC (giá trị thật sau default) ──
+// Hết cảnh đoán mò container đang chạy flag gì. WARN-ONLY (không chặn boot) cho 2 lỗi cấu hình thật:
+// (a) value dính '#'/khoảng trắng (copy comment vào value), (b) SPLIT_SCREEN=1 mà quên SPLIT_SCREEN_EVERY.
+function printEnvTable() {
+  const rows = [
+    ["SPLIT_SCREEN",       process.env.SPLIT_SCREEN,       "(unset)"],
+    ["SPLIT_SCREEN_EVERY", process.env.SPLIT_SCREEN_EVERY, "(unset → SPLIT_SCREEN=1 ? 1 : 0)"],
+    ["BROLL_GRADE_TARGET", process.env.BROLL_GRADE_TARGET, "195"],
+    ["BROLL_GRADE_MAX",    process.env.BROLL_GRADE_MAX,    "2.0"],
+    ["BROLL_DARK_LUMA_MIN", process.env.BROLL_DARK_LUMA_MIN, "30"],
+    ["QC_GATE",            process.env.QC_GATE,            "warn"],
+    ["RENDER_ENGINE",      process.env.RENDER_ENGINE,      "cli"],
+    ["RENDER_VERSION",     process.env.RENDER_VERSION,     "1"],
+    ["storage",            supabase ? "supabase" : "file", ""],
+  ];
+  console.log("[env] cấu hình hiệu lực:");
+  for (const [k, v, dflt] of rows) {
+    console.log(`[env]   ${k.padEnd(20)} = ${v != null && v !== "" ? JSON.stringify(v) : `${dflt || '""'} (default)`}`);
+    // (a) bẫy copy comment vào value: '#' hoặc khoảng trắng thừa → số parse ra NaN âm thầm.
+    if (typeof v === "string" && (v.includes("#") || v !== v.trim())) {
+      console.warn(`[env] ⚠ ${k} chứa '#' hoặc khoảng trắng thừa (${JSON.stringify(v)}) — nghi copy comment vào value; parse số sẽ hỏng âm thầm.`);
+    }
+  }
+  // (b) legacy SPLIT_SCREEN=1 không kèm SPLIT_SCREEN_EVERY → mọi cutaway split (toàn split legacy).
+  if (process.env.SPLIT_SCREEN === "1" && (process.env.SPLIT_SCREEN_EVERY == null || process.env.SPLIT_SCREEN_EVERY === "")) {
+    console.warn("[env] ⚠ SPLIT_SCREEN=1 mà SPLIT_SCREEN_EVERY không đặt → mặc định =1 (TOÀN split legacy) — có chủ ý không? Bám mẫu: đặt SPLIT_SCREEN_EVERY=0 (full khung) hoặc =4 (split thưa).");
+  }
+}
+
 app.listen(PORT, () => {
-  console.log(`[hf-render] listening on :${PORT} · storage=${supabase ? "supabase" : "file"} · async · hyperframes@${HF_VERSION}`);
+  console.log(`[hf-render] listening on :${PORT} · storage=${supabase ? "supabase" : "file"} · async · hyperframes@${HF_VERSION} · build=${GIT_COMMIT}`);
+  printEnvTable();
 });
