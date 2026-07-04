@@ -57,7 +57,8 @@ export function planC2Offsets(segs, c2Dur) {
  *   round-robin RỒI LỌC cảnh ĐEN (FIX 2) → truyền vào để dùng nguyên (KHÔNG tự planC2Offsets nữa). Bỏ trống
  *   → tự tính như cũ (đường thuần, test). LƯU Ý: nếu truyền thì độ dài PHẢI khớp segs (caller đảm bảo).
  * @param {{ scaleCrop:string, segs:{start:number,end:number}[], c2Dur:number, hasCaption:boolean, split:({topScaleCrop:string,faceCrop:string,topH:number}|null), splitEvery?:number, c2Offsets?:({offset:number,readDur:number}[]|null) }} a
- * @returns {{ mode:"split"|"mixed"|"distinct"|"loop"|"none", c2Offsets:({offset:number,readDur:number}[]|null), filter:string, captionIdx:(number|null) }}
+ * @returns {{ mode:"split"|"mixed"|"distinct"|"loop"|"none", c2Offsets:({offset:number,readDur:number}[]|null), filter:string, captionIdx:(number|null), splitFlags:boolean[] }}
+ *   `splitFlags` (QC-GATE v1, ADDITIVE): 1:1 với segs — cutaway k là split hay full (manifest render).
  */
 export function buildComposeGraph({ scaleCrop, segs, c2Dur, hasCaption, split, splitEvery, c2Offsets: c2OffsetsIn }) {
   const list = Array.isArray(segs) ? segs : [];
@@ -157,5 +158,5 @@ export function buildComposeGraph({ scaleCrop, segs, c2Dur, hasCaption, split, s
   }
   // Chưa kết thúc ở [vout] (không cutaway + không chữ) → đổi nhãn cuối thành [vout].
   if (cur !== "vout") chain[chain.length - 1] = chain[chain.length - 1].replace(new RegExp(`\\[${cur}\\]$`), "[vout]");
-  return { mode, c2Offsets, filter: chain.join(";"), captionIdx };
+  return { mode, c2Offsets, filter: chain.join(";"), captionIdx, splitFlags };
 }

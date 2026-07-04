@@ -40,6 +40,12 @@ const JOB_TTL_MS = 60 * 60 * 1000; // keep finished jobs for 1h, then prune
 // Base URL the file fallback advertises (only used when Supabase is not configured).
 const SELF_PUBLIC_URL = (process.env.SELF_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, "");
 
+// ── QC-GATE v1 — build identity (truy "file này gen bằng code nào" — vụ cache cũ đội lốt bản mới) ──
+// GIT_COMMIT: Dockerfile ARG→ENV (compose build.args). BUILT_AT: file .builtat ghi lúc build image.
+const GIT_COMMIT = process.env.GIT_COMMIT || "dev";
+let BUILT_AT = null;
+try { BUILT_AT = (await fs.readFile(path.join(__dirname, ".builtat"), "utf8")).trim() || null; } catch { /* dev local — không có */ }
+
 const ALLOWED_TEMPLATES = new Set(["animation", "broll"]);
 const ALLOWED_QUALITY = new Set(["draft", "standard", "high"]);
 // Phase 3: lõi render. "cli" = npx hyperframes (mặc định, như cũ — zero-risk);
@@ -391,6 +397,11 @@ async function renderTemplate({ template, variables, quality }) {
   // compositions/ (so the template's ../assets and ../vendor relative URLs still
   // resolve). ALLOWED_TEMPLATES = {animation, broll}, so this covers both.
   if (template === "animation" || template === "broll") {
+    // QC-GATE v1 (log-only, ADDITIVE): thiếu BrandKit tokens → khối apply BrandKit trong composition
+    // KHÔNG chạy → grade/tint rơi về default (nghi phạm vụ bản gen TỐI 02/07). Chỉ CẢNH BÁO, không chặn.
+    if (template === "broll" && !(variables?.tokens && String(variables.tokens).trim())) {
+      console.warn("[QC] BrandKit MISSING — khối brand sẽ không chạy (variables.tokens rỗng): grade/tint dùng default, video có thể lệch tông/tối");
+    }
     const dur = Number(variables?.duration);
     const hasVoice = variables?.voice_url && String(variables.voice_url).trim();
     // broll also carries footage clips (bg_urls) → inject static <img>/<video> tags.
@@ -593,6 +604,7 @@ async function storeOutput(outFile, template) {
 async function composeAutoEditor({ c1Url, c2Url, cutawaySegments, durationHint, captionGroups, keywords, accentColor }) {
   const id = crypto.randomBytes(8).toString("hex");
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "compose-"));
+  const tCompose0 = Date.now(); // QC-GATE v1: renderDurationMs cho manifest
   try {
     const c1File = path.join(tmpDir, "c1.mp4");
     const c2File = path.join(tmpDir, "c2.mp4");
@@ -731,7 +743,7 @@ async function composeAutoEditor({ c1Url, c2Url, cutawaySegments, durationHint, 
         offsetsUse = keepIdx.map((i) => planned[i]);
       }
     }
-    const { mode, c2Offsets, filter } = buildComposeGraph({ scaleCrop, segs: segsUse, c2Dur, hasCaption: !!capMov, split, splitEvery, c2Offsets: offsetsUse });
+    const { mode, c2Offsets, filter, splitFlags } = buildComposeGraph({ scaleCrop, segs: segsUse, c2Dur, hasCaption: !!capMov, split, splitEvery, c2Offsets: offsetsUse });
     console.log(`[compose] C1 ${realDur}s + ${segsUse.length}/${segs.length} cutaway [${mode}${c2Dur ? ` c2=${c2Dur}s` : ""}] + ${capMov ? `chữ(${capGroups.length} cụm,${kws.length} keyword)` : "KHÔNG chữ"} (fps=${fps})`);
 
     // input 0 = C1; (distinct) input 1..N = N đoạn C2 -ss/-t (input-seek: CHỈ decode đoạn cần, KHÔNG
@@ -751,6 +763,8 @@ async function composeAutoEditor({ c1Url, c2Url, cutawaySegments, durationHint, 
       filterFinal = `${filter};[vout]${warm}[voutw]`;
       vmap = "[voutw]";
     }
+    // QC-GATE v1 — metadata nhúng vào MP4: truy được "file này gen bằng code nào" (vụ cache cũ đội lốt).
+    const genAt = new Date().toISOString();
     const args = [
       "-y",
       "-i", c1File,
@@ -764,14 +778,107 @@ async function composeAutoEditor({ c1Url, c2Url, cutawaySegments, durationHint, 
       "-r", String(fps),
       "-t", String(realDur), // CHỐT độ dài = C1 (master) → audio không lệch
       "-c:a", "aac", "-b:a", "160k",
+      "-metadata", `creation_time=${genAt}`,
+      "-metadata", `comment=build:${GIT_COMMIT} gen:${genAt}`,
       outFile,
     ];
     await execFileP("ffmpeg", args, { timeout: RENDER_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 });
-    return { tmpDir, outFile };
+
+    // ── QC-GATE v1 — render manifest (<output>.manifest.json cạnh video) ──────────────────────────
+    // segments lấy từ CHÍNH dữ liệu ghép (segsUse + splitFlags + c2Offsets) — KHÔNG đoán từ pixel.
+    // c1 = các khoảng NGOÀI cutaway; cutaway kind theo splitFlags (full/split); sourceId = offset C2.
+    const manifestFile = `${outFile}.manifest.json`;
+    try {
+      const segments = [];
+      let cursor = 0;
+      segsUse.forEach((s, k) => {
+        if (s.start > cursor + 0.01) segments.push({ start: r2c(cursor), end: r2c(s.start), kind: "c1", sourceId: "c1" });
+        segments.push({
+          start: r2c(s.start), end: r2c(s.end),
+          kind: splitFlags?.[k] ? "cutaway-split" : "cutaway-full",
+          sourceId: c2Offsets?.[k] ? `c2@${c2Offsets[k].offset}s` : "c2",
+        });
+        cursor = s.end;
+      });
+      if (realDur > cursor + 0.01) segments.push({ start: r2c(cursor), end: r2c(realDur), kind: "c1", sourceId: "c1" });
+      const manifest = {
+        gitCommit: GIT_COMMIT,
+        imageBuiltAt: BUILT_AT,
+        generatedAt: genAt,
+        envEffective: {
+          SPLIT_SCREEN: process.env.SPLIT_SCREEN ?? null,
+          SPLIT_SCREEN_EVERY: process.env.SPLIT_SCREEN_EVERY ?? null,
+          BROLL_GRADE_TARGET: process.env.BROLL_GRADE_TARGET ?? null,
+          BROLL_GRADE_MAX: process.env.BROLL_GRADE_MAX ?? null,
+          RENDER_ENGINE, // repo dùng RENDER_ENGINE (không có RENDER_MODE)
+        },
+        // compose chỉ nhận accent_color từ BrandKit app-side → present = có accent.
+        brandKitPresent: !!(accentColor && String(accentColor).trim()),
+        segments,
+        renderDurationMs: Date.now() - tCompose0,
+      };
+      await fs.writeFile(manifestFile, JSON.stringify(manifest, null, 2));
+    } catch (e) {
+      console.error("[QC] ghi manifest lỗi (bỏ qua, không chặn render):", e?.message || e);
+    }
+
+    // ── QC-GATE v1 — chấm điểm sau render. QC_GATE: warn (MẶC ĐỊNH — log, vẫn trả video) |
+    //    block (fail → throw, không trả video) | off (bỏ qua). Mặc định warn → KHÔNG đổi hành vi cũ.
+    const qcMode = (process.env.QC_GATE || "warn").toLowerCase();
+    if (qcMode === "warn" || qcMode === "block") {
+      const qc = await runQcCheck(outFile, manifestFile);
+      if (qc) {
+        const fails = (qc.gates || []).filter((g) => g.status === "FAIL");
+        const warns = (qc.gates || []).filter((g) => g.status === "WARN");
+        console.log(`[QC] verdict=${qc.verdict} fail=${fails.length} warn=${warns.length}${fails.length ? " | " + fails.map((g) => `${g.name}: ${g.detail}`).join(" · ") : ""}`);
+        if (qc.verdict === "FAIL" && qcMode === "block") {
+          throw new Error(`QC-GATE FAIL (${fails.map((g) => g.name).join(", ")}) — QC_GATE=block nên không trả video. Chi tiết: ${fails.map((g) => g.detail).join(" · ")}`);
+        }
+      }
+    }
+
+    return { tmpDir, outFile, manifestFile };
   } catch (e) {
     console.error("[compose-fail]", e?.stderr || e?.message || e);
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); // LỖI → dọn tmp ngay (tránh leak /tmp)
     throw e;
+  }
+}
+
+// QC-GATE v1: đưa manifest đi CẠNH video ở nơi lưu cuối. Local file mode → copy vào FILES_DIR cùng tên
+// (<name>.mp4.manifest.json, tải qua /files/). Supabase → upload key video + ".manifest.json".
+async function storeSidecarManifest(manifestFile, videoUrl) {
+  if (!manifestFile) return;
+  let buf;
+  try { buf = await fs.readFile(manifestFile); } catch { return; } // manifest không ghi được trước đó → bỏ
+  if (supabase) {
+    const m = String(videoUrl).match(/\/object\/public\/[^/]+\/(.+\.mp4)$/);
+    if (!m) return;
+    await supabase.storage.from(SUPABASE_BUCKET).upload(`${m[1]}.manifest.json`, buf, {
+      contentType: "application/json", upsert: true,
+    });
+    return;
+  }
+  const name = String(videoUrl).split("/files/")[1];
+  if (!name) return;
+  await fs.writeFile(path.join(FILES_DIR, `${name}.manifest.json`), buf);
+}
+
+// QC-GATE v1 helpers: r2c làm tròn timestamp manifest; runQcCheck spawn scripts/qc-check.mjs --json
+// (exit 1 = có FAIL → execFile throw nhưng stdout vẫn có report; exit 2/lỗi khác → trả null, best-effort).
+const r2c = (x) => Math.round(Number(x) * 100) / 100;
+async function runQcCheck(videoFile, manifestFile) {
+  const script = path.join(__dirname, "scripts", "qc-check.mjs");
+  try {
+    const { stdout } = await execFileP(process.execPath, [script, videoFile, "--manifest", manifestFile, "--json"],
+      { timeout: Number(process.env.QC_TIMEOUT_MS) || 300_000, maxBuffer: 16 * 1024 * 1024 });
+    return JSON.parse(stdout);
+  } catch (e) {
+    if (e && typeof e.code === "number" && e.code === 1 && e.stdout) {
+      try { return JSON.parse(String(e.stdout)); } catch { /* rơi xuống dưới */ }
+    }
+    console.error("[QC] qc-check không chạy được (bỏ qua):", e?.message || e);
+    return null;
   }
 }
 
@@ -790,7 +897,14 @@ const app = express();
 app.use(express.json({ limit: "16mb" }));
 
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, templates: [...ALLOWED_TEMPLATES], storage: supabase ? "supabase" : "file", mode: "async" });
+  res.json({
+    ok: true,
+    templates: [...ALLOWED_TEMPLATES],
+    storage: supabase ? "supabase" : "file",
+    mode: "async",
+    // QC-GATE v1: nhận diện image đang chạy (field MỚI — không đổi field cũ).
+    build: { commit: GIT_COMMIT, builtAt: BUILT_AT },
+  });
 });
 
 app.post("/render", (req, res) => {
@@ -862,7 +976,7 @@ app.post("/compose", (req, res) => {
   // Background — mutex withRenderLock serialize (2 vCPU) như /render.
   withRenderLock(async () => {
     setJob(jobId, { status: "rendering" });
-    const { tmpDir, outFile } = await composeAutoEditor({
+    const { tmpDir, outFile, manifestFile } = await composeAutoEditor({
       c1Url: c1_url,
       c2Url: c2_url,
       cutawaySegments: cutaway_segments || [],
@@ -873,6 +987,9 @@ app.post("/compose", (req, res) => {
     });
     try {
       const { url, durationSec, sizeBytes } = await storeOutput(outFile, "auto-editor");
+      // QC-GATE v1: manifest đi CẠNH video ở nơi lưu cuối (best-effort — lỗi không chặn job).
+      await storeSidecarManifest(manifestFile, url).catch((e) =>
+        console.error("[QC] lưu manifest sidecar lỗi (bỏ qua):", e?.message || e));
       setJob(jobId, { status: "done", url, durationSec, sizeBytes });
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
