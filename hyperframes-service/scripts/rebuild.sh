@@ -58,16 +58,10 @@ fi
 HASH="$(git rev-parse --short HEAD)"
 
 # ── bước 2/5 — chờ Docker sẵn sàng (bẫy #3) ────────────────────────────────────────────────────
-# KHÔNG dùng `docker info` để poll — daemon lơ lửng làm nó TREO hàng phút. Ping socket bằng curl
-# (--max-time 4) vào /_ping: nhanh, có timeout, trả "OK" khi daemon thật sự sẵn sàng.
-docker_ping() {
-  for sock in "$HOME/.docker/run/docker.sock" "/var/run/docker.sock"; do
-    if [ -S "$sock" ] && curl -s --unix-socket "$sock" --max-time 4 http://localhost/_ping 2>/dev/null | grep -q "OK"; then
-      return 0
-    fi
-  done
-  return 1
-}
+# `docker info` khi daemon lơ lửng có thể TREO hàng phút → bọc timeout cứng 6s bằng perl alarm
+# (perl có sẵn macOS; KHÔNG dùng curl unix-socket _ping — socket proxy của Docker Desktop mac
+# nhận connect nhưng treo không trả lời trong lúc backend khởi động, đã dính thật khi test).
+docker_ping() { perl -e 'alarm 6; exec @ARGV' -- docker info >/dev/null 2>&1; }
 say "bước 2/5 — chờ Docker sẵn sàng"
 if ! docker_ping; then
   say "Docker chưa chạy → mở Docker Desktop, poll mỗi 5s (timeout 180s)…"
