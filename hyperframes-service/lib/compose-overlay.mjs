@@ -40,6 +40,29 @@ export function planC2Offsets(segs, c2Dur) {
   });
 }
 
+/** C4-CONTENT-FIX B — BACKFILL cutaway khi app plan HỤT đuôi (sự cố 04/07: app plan theo duration
+ *  SAI 60s trên C1 thật 78.59s → 25s cuối trần C1). Server LUÔN biết realDur (ffprobe) → nếu sau
+ *  cutaway cuối còn trống > minHole thì chèn grid cutaway nhịp như app (~cutDur+gap ≈ 4.8s/cái) tới
+ *  hết video. Round-robin C2 (planC2Offsets) tự lo phần tua — KHÔNG chế mới. PURE → unit-test. */
+export function backfillCutaways(segs, realDur, opts = {}) {
+  const cutDur = opts.cutDur ?? 1.5;      // khớp cutDur app (cutaway-plan.ts)
+  const gap = opts.gap ?? 3.3;            // khớp minGap app → nhịp ~4.8s/cutaway (mẫu 4-7s)
+  const endBuffer = opts.endBuffer ?? 0.65;
+  const minHole = opts.minHole ?? 8;      // chỉ backfill khi hụt >8s (tôn trọng plan app, không chêm vặt)
+  const r2b = (x) => Math.round(x * 100) / 100;
+  const list = [...(Array.isArray(segs) ? segs : [])].sort((a, b) => a.start - b.start);
+  if (!list.length || !Number.isFinite(realDur)) return { segs: list, added: 0 };
+  const usable = realDur - endBuffer;
+  const lastEnd = list[list.length - 1].end;
+  if (usable - lastEnd <= minHole) return { segs: list, added: 0 };
+  let added = 0;
+  for (let t = lastEnd + gap; t + cutDur <= usable; t += cutDur + gap) {
+    list.push({ start: r2b(t), end: r2b(t + cutDur) });
+    added++;
+  }
+  return { segs: list, added };
+}
+
 /**
  * Dựng filter_complex + kế hoạch input. input 0 = C1.
  *  - mode "split"   : MỌI cutaway = SPLIT 2 tầng — nửa TRÊN b-roll C2 (mỗi cutaway 1 cảnh khác) + nửa DƯỚI

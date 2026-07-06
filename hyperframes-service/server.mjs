@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { assessFrame } from "./lib/vision.mjs";
 import { renderWithPlaywright, transcodeToWebm } from "./lib/render-engine.mjs";
-import { buildComposeGraph, planC2Offsets } from "./lib/compose-overlay.mjs";
+import { buildComposeGraph, planC2Offsets, backfillCutaways } from "./lib/compose-overlay.mjs";
 
 const execFileP = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -635,12 +635,23 @@ async function composeAutoEditor({ c1Url, c2Url, cutawaySegments, durationHint, 
     if (!(realDur > 0)) throw new Error("Không đọc được duration C1 (ffprobe) — không thể ghép.");
 
     // Lọc + clamp cutaway theo duration THẬT (bỏ đoạn vượt biên / quá ngắn).
-    const segs = (Array.isArray(cutawaySegments) ? cutawaySegments : [])
+    let segs = (Array.isArray(cutawaySegments) ? cutawaySegments : [])
       .map((s) => ({ start: Number(s?.start), dur: Number(s?.dur) }))
       .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.dur) && s.dur > 0 && s.start >= 0.2)
       .map((s) => ({ start: s.start, end: Math.min(realDur - 0.15, s.start + s.dur) }))
       .filter((s) => s.end - s.start >= 0.4)
       .sort((a, b) => a.start - b.start);
+
+    // C4-CONTENT-FIX B — BACKFILL: app plan theo duration SAI (C1 thiếu durationSec → estimated 60s
+    // trên C1 thật 78.59s) → 25s cuối trần. Server biết realDur → chèn grid cutaway nhịp như app tới
+    // hết video (round-robin C2 tự lo tua). Tắt: C4_BACKFILL=0.
+    if (process.env.C4_BACKFILL !== "0" && segs.length) {
+      const bf = backfillCutaways(segs, realDur);
+      if (bf.added) {
+        console.log(`[compose] BACKFILL ${bf.added} cutaway (app plan dừng ${segs[segs.length - 1].end}s / C1 thật ${realDur}s)`);
+        segs = bf.segs;
+      }
+    }
 
     const fps = RENDER_FPS;
     const W = 1080, H = 1920;

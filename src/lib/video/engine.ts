@@ -19,6 +19,8 @@ export type EngineStatus = {
   status: "queued" | "rendering" | "done" | "failed";
   outputUrl?: string;
   error?: string;
+  /** C4-CONTENT-FIX B: duration thật từ provider (HeyGen) — pass-through cho C1 lưu durationSec. */
+  durationSec?: number;
 };
 
 export type EngineRenderInput = {
@@ -69,6 +71,7 @@ async function makeAvatarEngine(): Promise<EngineAdapter> {
         status: s.status === "done" ? "done" : s.status === "failed" ? "failed" : s.status === "rendering" ? "rendering" : "queued",
         outputUrl: s.outputUrl,
         error: s.error,
+        durationSec: s.durationSec, // C4-CONTENT-FIX B: pass-through duration (HeyGen)
       };
     },
   };

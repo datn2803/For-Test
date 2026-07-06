@@ -34,7 +34,7 @@ export function makeHeyGenAdapter(opts: { apiKey: string; avatarId?: string }): 
       });
       if (!res.ok) return { status: "failed", error: `HTTP ${res.status}` };
       const data = (await res.json()) as {
-        data: { status: string; video_url?: string; error?: { detail?: string } };
+        data: { status: string; video_url?: string; duration?: number; error?: { detail?: string } };
       };
       const map: Record<string, JobStatus["status"]> = {
         pending: "queued",
@@ -42,10 +42,14 @@ export function makeHeyGenAdapter(opts: { apiKey: string; avatarId?: string }): 
         completed: "done",
         failed: "failed",
       };
+      // C4-CONTENT-FIX B: HeyGen trả duration (giây) khi completed — đọc ra để C1 lưu durationSec
+      // (trước đây BỎ QUA → C4 plan cutaway theo estimatedDurationSec 60 trên C1 thật 78.6s → hụt 25s cuối).
+      const dur = Number(data.data.duration);
       return {
         status: map[data.data.status] || "queued",
         outputUrl: data.data.video_url,
         error: data.data.error?.detail,
+        durationSec: Number.isFinite(dur) && dur > 0 ? Math.round(dur * 100) / 100 : undefined,
       };
     },
     async listAvatars() {

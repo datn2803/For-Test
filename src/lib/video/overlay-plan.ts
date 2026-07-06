@@ -8,6 +8,37 @@ export type Keyword = { text: string; start: number; dur: number };
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /**
+ * synthesizeWords (C4-CONTENT-FIX A) — DỰNG word-timing GIẢ LẬP từ script text khi KHÔNG có Whisper
+ * (sự cố 04/07: script không có audio record → transcribe không chạy → C4 trần chữ 78.6s).
+ * Phân bổ thời lượng mỗi từ TỈ LỆ theo độ dài từ (từ dài đọc lâu hơn) trên [lead, totalDur - tail].
+ * Timing không khớp môi 100% như Whisper nhưng CÓ karaoke — hơn video trần chữ. PURE → unit-test.
+ */
+export function synthesizeWords(
+  text: string,
+  totalDur: number,
+  opts: { lead?: number; tail?: number } = {}
+): CaptionWord[] {
+  const lead = opts.lead ?? 0.3;   // chừa đầu (C1 establish)
+  const tail = opts.tail ?? 0.6;   // chừa cuối
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean || !(Number.isFinite(totalDur) && totalDur - lead - tail > 1)) return [];
+  const toks = clean.split(" ").filter(Boolean);
+  if (!toks.length) return [];
+  const span = totalDur - lead - tail;
+  // trọng số = độ dài từ + 2 (từ ngắn vẫn có nền); dấu kết câu cộng thêm (ngắt nghỉ tự nhiên).
+  const weights = toks.map((w) => w.length + 2 + (/[.!?…,]$/.test(w) ? 2 : 0));
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  const words: CaptionWord[] = [];
+  let t = lead;
+  for (let i = 0; i < toks.length; i++) {
+    const dur = (weights[i] / totalW) * span;
+    words.push({ text: toks[i], start: r2(t), end: r2(t + dur) });
+    t += dur;
+  }
+  return words;
+}
+
+/**
  * groupWords — gom Whisper words thành cụm caption karaoke (như c2-broll groupWords): ngắt khi
  * ≥maxWords từ / hết câu (dấu kết) / khoảng lặng >gapSec. Mỗi cụm {start,end,words}. PURE.
  */

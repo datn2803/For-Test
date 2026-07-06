@@ -182,6 +182,9 @@ export async function pollTalkingJob(draftId: string): Promise<VideoDraftRecord 
         outputUrl: status.outputUrl,
         outputStoragePath: storagePath,
         sizeBytes: buf.length,
+        // C4-CONTENT-FIX B: LƯU duration thật (HeyGen trả) — trước đây KHÔNG ghi → c4 rơi về
+        // estimatedDurationSec (60) trên C1 thật 78.6s → cutaway hụt 25s cuối.
+        ...(status.durationSec ? { durationSec: status.durationSec } : {}),
       });
     }
     if (status.status === "failed") {

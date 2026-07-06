@@ -51,7 +51,7 @@ export function c2AccurateQuality(): string {
 export const SUFFIX_NOTEXT =
   ". Professional cinematic photograph, vertical 9:16 composition, BRIGHT soft natural daylight, airy clean and well-lit, rich detail and texture, photorealistic, consistent warm sunlit color grade, modern realistic Vietnamese setting, shallow depth of field, no readable text, no captions, no watermark, no logo, no UI labels.";
 export const SUFFIX_TEXT =
-  ". Realistic high-fidelity render, vertical 9:16 composition, BRIGHT clean LIGHT-MODE interface on a WHITE light background (NOT dark mode, NOT dark theme), crisp even daylight, photorealistic, ACCURATE legible on-screen text and interface labels rendered correctly, clean modern UI, modern Vietnamese context, sharp focus, no watermark.";
+  ". Realistic high-fidelity render, vertical 9:16 composition, BRIGHT clean LIGHT-MODE interface on a WHITE light background (NOT dark mode, NOT dark theme), the software UI filling most of the frame, crisp even daylight, photorealistic, ACCURATE legible on-screen text and interface labels rendered correctly, clean modern UI, modern Vietnamese context, sharp focus, no watermark, no dark room, no dimly lit scene, no black keyboard dominating the frame.";
 
 /** Chọn suffix theo imageType (concept + real-scene = no-text cảnh thực; còn lại = cho phép chữ). */
 export function suffixFor(imageType: ImageType): string {

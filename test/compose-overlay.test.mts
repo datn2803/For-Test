@@ -113,4 +113,25 @@ const segs = [{ start: 3, end: 4.5 }, { start: 6, end: 7.5 }, { start: 9, end: 1
   eq(JSON.stringify(off0), JSON.stringify(offM), "mixed: round-robin c2Offsets không đổi theo splitEvery");
 }
 
+// ── 8) C4-CONTENT-FIX B — backfillCutaways: app plan hụt đuôi → server chèn grid tới hết realDur ──
+{
+  // @ts-ignore — import .mjs (như trên)
+  const { backfillCutaways } = await import("../hyperframes-service/lib/compose-overlay.mjs");
+  // Tái hiện ĐÚNG sự cố 04/07: app plan tới 53s trên C1 thật 78.59s (hụt 25.6s).
+  const appSegs = [{ start: 3, end: 4.5 }, { start: 20, end: 21.5 }, { start: 51.5, end: 53 }];
+  const bf = backfillCutaways(appSegs, 78.59) as { segs: { start: number; end: number }[]; added: number };
+  ok(bf.added >= 4, `hụt 25s → backfill ≥4 cutaway (được ${bf.added})`);
+  const last = bf.segs[bf.segs.length - 1];
+  ok(last.end >= 78.59 * 0.9, `phủ ≥90% C1 thật (cutaway cuối end=${last.end} ≥ ${(78.59 * 0.9).toFixed(1)})`);
+  ok(last.end <= 78.59 - 0.65 + 0.01, "không tràn endBuffer");
+  // nhịp backfill trong dải mẫu 4-7s/cutaway (start-to-start = cutDur+gap = 4.8)
+  const bstarts = bf.segs.slice(3).map((s) => s.start);
+  for (let i = 1; i < bstarts.length; i++) ok(bstarts[i] - bstarts[i - 1] >= 4 && bstarts[i] - bstarts[i - 1] <= 7, "nhịp 4-7s/cutaway");
+  // plan ĐỦ (hụt <8s) → không chêm vặt
+  const full = [{ start: 3, end: 4.5 }, { start: 73, end: 74.5 }];
+  eq(backfillCutaways(full, 78.59).added, 0, "hụt <8s → không backfill (tôn trọng plan app)");
+  // segs rỗng → không backfill (giữ hành vi none/loop)
+  eq(backfillCutaways([], 78.59).added, 0, "segs rỗng → không backfill");
+}
+
 done("compose-overlay");

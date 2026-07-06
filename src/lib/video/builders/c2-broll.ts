@@ -378,7 +378,18 @@ export async function buildBroll(input: {
 
   // BrandKit (Tầng 2): C2 ăn accent + grade qua `tokens` (composition cũ tự bỏ qua).
   const kit = mode === "hyperframes" ? await getOrCreateBrandKit(profile) : null;
-  const tokensJson = kit ? JSON.stringify(kit.tokens) : "";
+  // C4-CONTENT-FIX C (chứng cứ 04/07): kit DARK tồn đọng trong DB (sinh TRƯỚC Phase 0, vd
+  // "personal_banking → trading-terminal dark-only") → broll.html rơi DARK VARIANT (bg-bright 0.92,
+  // vignette 0.5, GỠ adaptive --clip-bright) → ảnh nguồn SÁNG 190-222 bị kéo về YAVG ~96 (đích 143).
+  // C2 b-roll theo CHỐT luôn SÁNG ẤM như mẫu → ép mode LIGHT + nền giấy sáng (GIỮ accent brand);
+  // C3/animation vẫn dùng kit gốc (dark hợp lệ ở hệ khác). tokens đổi → renderHash đổi → tự regen.
+  // Tắt khẩn: C2_FORCE_LIGHT=0.
+  let c2Tokens = kit?.tokens as (Record<string, unknown> & { mode?: string }) | undefined;
+  if (c2Tokens && c2Tokens.mode !== "light" && process.env.C2_FORCE_LIGHT !== "0") {
+    console.warn(`[c2-grade] BrandKit mode=${c2Tokens.mode || "?"} → ÉP LIGHT cho C2 b-roll (chốt sáng ấm như mẫu; C3 giữ kit gốc)`);
+    c2Tokens = { ...c2Tokens, mode: "light", bg1: "#faf7f2", bg2: "#f3ede4", ink: "#1e1b2e" };
+  }
+  const tokensJson = c2Tokens ? JSON.stringify(c2Tokens) : "";
   // Nhạc nền (Phase 5): tìm TRƯỚC hash — có/không nhạc là 2 video khác nhau.
   const music = audios.find((a) => a.part === "music");
 

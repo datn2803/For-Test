@@ -37,7 +37,12 @@ export async function transcribeWords(audioUrl: string, openaiKey: string): Prom
     if (!audioRes.ok) return null;
     const buf = Buffer.from(await audioRes.arrayBuffer());
     const form = new FormData();
-    form.append("file", new Blob([buf], { type: "audio/mpeg" }), "voice.mp3");
+    // C4-CONTENT-FIX A: nguồn có thể là VIDEO C1 mp4 (script không có audio record) — Whisper nhận
+    // mp4 nhưng detect format theo TÊN FILE → đặt ext/mime theo URL (mặc định mp3 y như cũ).
+    const ext = (String(audioUrl).match(/\.(mp4|m4a|wav|webm|ogg|flac)(?:\?|$)/i)?.[1] || "mp3").toLowerCase();
+    const mime = ext === "mp4" ? "video/mp4" : ext === "m4a" ? "audio/mp4" : ext === "wav" ? "audio/wav"
+      : ext === "webm" ? "audio/webm" : ext === "ogg" ? "audio/ogg" : ext === "flac" ? "audio/flac" : "audio/mpeg";
+    form.append("file", new Blob([buf], { type: mime }), `voice.${ext}`);
     form.append("model", "whisper-1");
     form.append("response_format", "verbose_json");
     form.append("timestamp_granularities[]", "word");

@@ -10,7 +10,7 @@
 import { videoStore, type VideoDraftRecord, type ConceptKind } from "../storage";
 import { toAbsoluteUrl, generatePlaceholderMp4 } from "./_shared";
 import { planCutaways } from "../cutaway-plan";
-import { groupWords, resolveCaptionWindows } from "../overlay-plan";
+import { groupWords, resolveCaptionWindows, synthesizeWords } from "../overlay-plan";
 import { hub } from "@/lib/integration-hub/hub";
 import { audioStore } from "@/lib/audio/storage";
 import { scriptStore } from "@/lib/scripts/storage";
@@ -47,28 +47,63 @@ export async function buildAutoEditor(input: {
     throw new Error("Auto-editor (C4): C1/C2 thiếu URL công khai để render-service tải (bật Supabase hoặc set PUBLIC_APP_URL).");
 
   // Tổng thời lượng (để TÍNH cutaway) lấy từ C1; server sẽ ffprobe lại duration THẬT cho OUTPUT.
+  // C4-CONTENT-FIX B (sự cố 04/07: cutaway hụt 25s cuối): C1 HeyGen trước đây KHÔNG lưu durationSec
+  // → rơi thẳng về estimatedDurationSec (60) trên C1 thật 78.6s. Thứ tự fallback mới:
+  // C1 durationSec (giờ HeyGen poll đã lưu) → duration AUDIO "full" (giọng = master, C1 lip-sync
+  // theo nó nên ≈ chiều dài C1) → estimatedDurationSec (log CẢNH BÁO vì có thể lệch xa).
   const script = await scriptStore.get(input.scriptId);
-  const totalDur = Number(c1.durationSec) || script?.script.estimatedDurationSec || 30;
+  const audios = await audioStore.byScript(input.scriptId);
+  const audioFull = input.audioId ? await audioStore.get(input.audioId) : audios.find((a) => a.part === "full") || audios[0];
+  const audioDurSec = Number(audioFull?.durationMs) / 1000;
+  const totalDur =
+    Number(c1.durationSec) ||
+    (Number.isFinite(audioDurSec) && audioDurSec > 5 ? Math.round(audioDurSec * 100) / 100 : 0) ||
+    script?.script.estimatedDurationSec ||
+    30;
+  if (!Number(c1.durationSec))
+    console.warn(`[c4-plan] C1 thiếu durationSec → plan cutaway theo ${Number.isFinite(audioDurSec) && audioDurSec > 5 ? `audio full (${totalDur}s)` : `estimatedDurationSec (${totalDur}s) — CÓ THỂ LỆCH chiều dài C1 thật (server sẽ backfill)`}`);
 
-  // Whisper word-timing (best-effort, KHÔNG throw) → cutaway bám lời. Thiếu → chia đều.
+  // Whisper word-timing (best-effort, KHÔNG throw) → cutaway + caption bám lời.
+  // C4-CONTENT-FIX A (sự cố 04/07 — C4 trần chữ 78.6s): flow C1 HeyGen tự sinh giọng KHÔNG có audio
+  // record → audioUrl undefined → transcribe KHÔNG BAO GIỜ chạy, catch nuốt lặng → 0 caption.
+  // Fix: (1) không có audio record → transcribe từ CHÍNH VIDEO C1 (Whisper nhận mp4; giọng chuẩn
+  // lip-sync); (2) log RÕ từng nhánh chết (hết nuốt lặng); (3) Whisper vẫn fail → synthesizeWords
+  // từ script text (karaoke timing giả lập — hơn video trần chữ).
   let words: Word[] | null = null;
   try {
-    const audios = await audioStore.byScript(input.scriptId);
-    const audio = input.audioId ? await audioStore.get(input.audioId) : audios.find((a) => a.part === "full") || audios[0];
-    const audioUrl = toAbsoluteUrl(audio?.storagePath);
+    const audio = audioFull;
+    const audioUrl = toAbsoluteUrl(audio?.storagePath) || c1Url; // không audio record → video C1
     const key = await getOpenAIKey();
-    if (isLive() && audioUrl && /^https?:/i.test(audioUrl) && key) {
+    if (!isLive()) console.warn("[c4-caption] isLive=false → bỏ Whisper (words=null)");
+    else if (!audioUrl || !/^https?:/i.test(audioUrl)) console.warn("[c4-caption] không có URL audio/C1 http(s) → bỏ Whisper");
+    else if (!key) console.warn("[c4-caption] thiếu OpenAI key (provider openai-image) → bỏ Whisper");
+    else {
+      if (!audio) console.warn("[c4-caption] script KHÔNG có audio record → transcribe từ video C1:", audioUrl.slice(0, 80));
       words = await transcribeWords(audioUrl, key);
+      if (!words) console.warn("[c4-caption] transcribeWords trả null (tải audio/Whisper lỗi) → fallback script text");
     }
-  } catch {
+  } catch (e) {
+    console.warn("[c4-caption] Whisper lỗi → fallback script text:", e instanceof Error ? e.message : e);
     words = null;
   }
   const cutawaySegments = planCutaways(words, totalDur);
   // Lớp chữ: CHỈ caption karaoke (Tommy chốt BỎ keyword IN HOA — gọn, giống editor TikTok pro,
   // hết "93" trùng caption). maxWords:4 → cụm 2–4 từ/cụm (chuẩn pro; mergeShortGroups ép ≥2 từ).
-  // Không Whisper (words null) → groups rỗng → server bỏ lớp chữ (ghép như phase 1).
   // resolveCaptionWindows: clamp end mỗi cụm ≤ start cụm kế → KHÔNG 2 cụm caption đè nhau (bug "NAT8n…").
-  const captionGroups = resolveCaptionWindows(groupWords(words, { maxWords: 4 }));
+  // Words null → SYNTHESIZE từ script text (voiceOver) — MỌI lần compose đều có caption.
+  let captionWords: Word[] | null = words;
+  if (!captionWords || !captionWords.length) {
+    const sc = script?.script;
+    const voText =
+      sc?.variantPrompts?.broll?.voiceOver ||
+      [sc?.hook, sc?.body, sc?.cta].filter(Boolean).join(" ").trim() ||
+      "";
+    captionWords = synthesizeWords(voText, totalDur);
+    if (captionWords.length) console.warn(`[c4-caption] FALLBACK caption từ script text (${captionWords.length} từ, timing giả lập — không có Whisper)`);
+  }
+  const captionGroups = resolveCaptionWindows(groupWords(captionWords, { maxWords: 4 }));
+  // Chốt chặn rẻ tiền: payload không có chữ → cảnh báo TO trong log Vercel (hết âm thầm trần chữ).
+  if (!captionGroups.length) console.warn("[compose-payload] KHÔNG có captionGroups — video sẽ trần chữ");
 
   const draft = await videoStore.create({
     scriptId: input.scriptId,
