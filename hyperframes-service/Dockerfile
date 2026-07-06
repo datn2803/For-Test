@@ -44,25 +44,12 @@ ARG GIT_COMMIT=dev
 ENV GIT_COMMIT=$GIT_COMMIT
 RUN date -u +%Y-%m-%dT%H:%M:%SZ > /app/.builtat
 
-# ── Smoke render at build time — FAIL THE BUILD nếu pipeline (Chromium / fonts / gsap /
-#    tiếng Việt) hỏng. Dùng engine CLI `hyperframes` (tự tải Chromium bundled trên amd64).
-#    ⚠ arm64 (vd Mac Apple Silicon chạy local): hyperframes 0.6.63 KHÔNG có "Chrome Headless
-#    Shell" cho ARM64 → cài system `chromium` (tên gói Debian, KHÔNG phải chromium-browser) + trỏ
-#    HYPERFRAMES_BROWSER_PATH. Nhánh `if arm64` KHÔNG chạy trên amd64 → VPS giữ hành vi CŨ y nguyên.
-#    (Runtime thật dùng RENDER_ENGINE=playwright với Chromium của Playwright đã cài ở trên — arm64 OK.)
-RUN ARCH="$(dpkg --print-architecture)"; \
-    if [ "$ARCH" = "arm64" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends chromium && rm -rf /var/lib/apt/lists/* && \
-      export HYPERFRAMES_BROWSER_PATH="$(command -v chromium)" && \
-      echo "[build] arm64 → smoke-render dùng system chromium: $HYPERFRAMES_BROWSER_PATH"; \
-    fi; \
-    npx --yes hyperframes@0.6.63 render . \
-         --composition compositions/animation.html \
-         --quality draft \
-         --variables '{"hook_keyword":"BUILD TEST ố ữ ệ"}' \
-         --output /tmp/smoke.mp4 \
-    && test -s /tmp/smoke.mp4 \
-    && rm -f /tmp/smoke.mp4
+# ── Smoke render at build time — FAIL THE BUILD nếu pipeline render hỏng. ──
+# ĐỔI 06/07/2026: chạy ĐÚNG lõi RUNTIME prod (lib/render-engine.mjs + Playwright Chromium đã cài ở
+# trên) thay vì `npx hyperframes` + system chromium (apt). Lý do: Debian security-update chromium 150
+# bỏ GL egl-gles2 → CLI launch fail → build đỏ OAN (runtime thật không dùng system chromium).
+# Bonus: không cần apt chromium arm64 nữa → build nhanh hơn ~2-3 phút, không phụ thuộc apt updates.
+RUN node scripts/smoke-render.mjs
 
 EXPOSE 8080
 
