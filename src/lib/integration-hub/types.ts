@@ -69,6 +69,9 @@ export interface JobStatus {
   outputUrl?: string;
   error?: string;
   progress?: number;
+  /** C4-CONTENT-FIX B: duration THẬT từ provider (HeyGen video_status trả duration) — C1 lưu vào
+   *  videoStore.durationSec để C4 plan cutaway đúng chiều dài (sự cố 04/07: plan 60s trên C1 78.6s). */
+  durationSec?: number;
 }
 
 // ─── Adapter interfaces ───

@@ -47,8 +47,21 @@ export async function buildAutoEditor(input: {
     throw new Error("Auto-editor (C4): C1/C2 thiếu URL công khai để render-service tải (bật Supabase hoặc set PUBLIC_APP_URL).");
 
   // Tổng thời lượng (để TÍNH cutaway) lấy từ C1; server sẽ ffprobe lại duration THẬT cho OUTPUT.
+  // C4-CONTENT-FIX B (sự cố 04/07: cutaway hụt 25s cuối): C1 HeyGen trước đây KHÔNG lưu durationSec
+  // → rơi thẳng về estimatedDurationSec (60) trên C1 thật 78.6s. Thứ tự fallback mới:
+  // C1 durationSec (giờ HeyGen poll đã lưu) → duration AUDIO "full" (giọng = master, C1 lip-sync
+  // theo nó nên ≈ chiều dài C1) → estimatedDurationSec (log CẢNH BÁO vì có thể lệch xa).
   const script = await scriptStore.get(input.scriptId);
-  const totalDur = Number(c1.durationSec) || script?.script.estimatedDurationSec || 30;
+  const audios = await audioStore.byScript(input.scriptId);
+  const audioFull = input.audioId ? await audioStore.get(input.audioId) : audios.find((a) => a.part === "full") || audios[0];
+  const audioDurSec = Number(audioFull?.durationMs) / 1000;
+  const totalDur =
+    Number(c1.durationSec) ||
+    (Number.isFinite(audioDurSec) && audioDurSec > 5 ? Math.round(audioDurSec * 100) / 100 : 0) ||
+    script?.script.estimatedDurationSec ||
+    30;
+  if (!Number(c1.durationSec))
+    console.warn(`[c4-plan] C1 thiếu durationSec → plan cutaway theo ${Number.isFinite(audioDurSec) && audioDurSec > 5 ? `audio full (${totalDur}s)` : `estimatedDurationSec (${totalDur}s) — CÓ THỂ LỆCH chiều dài C1 thật (server sẽ backfill)`}`);
 
   // Whisper word-timing (best-effort, KHÔNG throw) → cutaway + caption bám lời.
   // C4-CONTENT-FIX A (sự cố 04/07 — C4 trần chữ 78.6s): flow C1 HeyGen tự sinh giọng KHÔNG có audio
@@ -58,8 +71,7 @@ export async function buildAutoEditor(input: {
   // từ script text (karaoke timing giả lập — hơn video trần chữ).
   let words: Word[] | null = null;
   try {
-    const audios = await audioStore.byScript(input.scriptId);
-    const audio = input.audioId ? await audioStore.get(input.audioId) : audios.find((a) => a.part === "full") || audios[0];
+    const audio = audioFull;
     const audioUrl = toAbsoluteUrl(audio?.storagePath) || c1Url; // không audio record → video C1
     const key = await getOpenAIKey();
     if (!isLive()) console.warn("[c4-caption] isLive=false → bỏ Whisper (words=null)");
